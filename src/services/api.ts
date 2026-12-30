@@ -1,9 +1,10 @@
 /**
  * API service layer for FoodWeb. Talks to the FastAPI backend and keeps the login token in
- * localStorage. Set VITE_API_URL in .env.local to point at a different backend.
+ * localStorage. Set VITE_API_URL to point at a different backend.
  */
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+// Use the same host the page was opened from (this PC or its LAN address), port 8000.
+const BASE_URL = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
 export const TOKEN_KEY = 'foodweb_token';
 
 export const API_ENDPOINTS = {

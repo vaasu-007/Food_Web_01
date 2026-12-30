@@ -1,8 +1,8 @@
-"""Expiry proxy-risk model (demo).
+﻿"""Expiry proxy-risk model (demo).
 
 The model was trained to reproduce a rule-based PROXY label from stock and order data
 (see src/evaluate_models.py). It does not predict observed expiry outcomes, and on held-out
-data it is only moderately accurate (about 47% accuracy against a 51% majority baseline).
+data it is only moderately accurate (about 48% accuracy against a 51% majority baseline).
 It is shown in the app only for sample items, and always labelled as such.
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ def predict_demo_items() -> dict:
         "disclaimer": (
             "Demo only. This model reproduces a rule-based proxy label built from stock and order data. "
             "It is not an observed expiry outcome and must not be used as a food-safety decision. "
-            "On held-out data it is about 47% accurate, no better than always predicting the most common class."
+            "On held-out data it is about 48% accurate, no better than always predicting the most common class."
         ),
         "items": out,
     }
