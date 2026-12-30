@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Package,
@@ -37,12 +37,22 @@ import {
   WEEKLY_INVENTORY_CHART,
   WASTE_TRENDS_CHART,
   CATEGORY_COLORS,
-  DEMAND_FORECAST_DATA,
 } from '../../data/mockData';
-import { computeExpiryRisk } from '../../services/api';
+import { API_ENDPOINTS, apiRequest, computeExpiryRisk } from '../../services/api';
+
+interface DemandSummary {
+  daily: { day: string; historical: number; predicted: number }[];
+  disclaimer?: string;
+}
 
 export const DonorOverview: React.FC = () => {
   const { inventory, donations, requests, notifications } = useApp();
+  const [demand, setDemand] = useState<DemandSummary | null>(null);
+  useEffect(() => {
+    apiRequest<DemandSummary>(API_ENDPOINTS.ai.demoDemandSummary)
+      .then(setDemand)
+      .catch(() => setDemand(null));
+  }, []);
   const navigate = useNavigate();
 
   const totalProducts = inventory.length;
@@ -269,11 +279,20 @@ export const DonorOverview: React.FC = () => {
         </ChartCard>
 
         <ChartCard
-          title="7-Day Demand Forecast (Demo)"
-          subtitle="Historical consumption vs projected demand"
+          title="7-Day Demand Forecast (Trained Model, Sample Data)"
+          subtitle="Model forecast vs actual sales, five sample products"
           className="lg:col-span-6"
         >
-          <ForecastChart data={DEMAND_FORECAST_DATA['All Products']} height={288} />
+          {demand ? (
+            <ForecastChart
+              data={demand.daily.map((d) => ({ day: d.day, historical: d.historical, predicted: d.predicted }))}
+              height={288}
+              historicalLabel="Actual sales"
+              predictedLabel="Model forecast"
+            />
+          ) : (
+            <p className="text-sm text-slate-500">Loading forecast… (backend must be running)</p>
+          )}
         </ChartCard>
       </div>
 

@@ -123,6 +123,7 @@ export interface DonationRequest {
   notes: string;
   status: RequestStatus;
   rejectionReason?: string;
+  collectionId?: string;
   pickupConfirmed?: boolean;
   collectionConfirmed?: boolean;
   createdAt: string;

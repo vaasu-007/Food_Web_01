@@ -46,7 +46,10 @@ import { ReportsPage } from './pages/shared/ReportsPage';
 import { SettingsPage } from './pages/shared/SettingsPage';
 
 const ProtectedRoute: React.FC<{ allowedRoles: UserRole[] }> = ({ allowedRoles }) => {
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
+  if (authLoading) {
+    return <div className="p-10 text-sm text-slate-500">Loading your session…</div>;
+  }
   if (!currentUser) {
     return <Navigate to="/login" replace />;
   }

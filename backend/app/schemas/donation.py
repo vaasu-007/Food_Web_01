@@ -26,6 +26,7 @@ class DonationCreateRequest(BaseModel):
 class DonationResponse(BaseModel):
     id: int
     business_id: int
+    donor_user_id: int
     donor_name: str
     food_name: str
     category: str
@@ -68,7 +69,14 @@ class DonationRequestResponse(BaseModel):
     donation_id: int
     organization_id: int
     organization_name: str
+    receiver_user_id: int
+    donor_user_id: int
+    donor_name: str
     food_name: str
+    category: str
+    unit: str
+    pickup_location: str
+    collection_id: Optional[int] = None
     requested_quantity: float
     beneficiaries_count: int
     preferred_pickup_time: str

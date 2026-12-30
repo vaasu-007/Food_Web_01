@@ -69,17 +69,22 @@ export const RegisterPage: React.FC = () => {
   const passwordVal = watch('password');
 
   const onSubmit = async (values: RegisterFormValues) => {
-    await registerUser({
-      name: values.contactName,
-      email: values.email,
-      role,
-      organizationName: values.organizationName,
-      organizationType: values.organizationType,
-      phone: values.phone,
-      address: values.address,
-      city: values.city,
-      verificationNote: values.verificationDetails,
-    });
+    try {
+      await registerUser({
+        name: values.contactName,
+        email: values.email,
+        password: values.password,
+        role,
+        organizationName: values.organizationName,
+        organizationType: values.organizationType,
+        phone: values.phone,
+        address: values.address,
+        city: values.city,
+        verificationNote: values.verificationDetails,
+      });
+    } catch {
+      return; // the context already shows the error message
+    }
     navigate('/verify-email');
   };
 

@@ -26,3 +26,6 @@ Thumbs.db
 data/processed/demand_processed.csv
 FoodWeb_Dataset.zip
 outputs/demand_predictions.csv
+
+# Local network settings for this computer (not committed)
+.env.local

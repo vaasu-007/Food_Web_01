@@ -93,9 +93,9 @@ export const LoginPage: React.FC = () => {
 
   const onSubmit = async (values: LoginFormValues) => {
     setAuthError('');
-    const user = await login(values.email, values.role);
+    const user = await login(values.email, values.password);
     if (!user) {
-      setAuthError('Invalid demo credentials or suspended account.');
+      setAuthError('Invalid email or password, or the account is suspended.');
       return;
     }
     navigate(`/${user.role}`);

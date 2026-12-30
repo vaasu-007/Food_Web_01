@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.business import Business
 from app.models.organization import Organization
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.donation import (
     Donation,
     DonationRequest,
@@ -27,6 +27,7 @@ def _to_donation_response(d: Donation) -> DonationResponse:
     return DonationResponse(
         id=d.id,
         business_id=d.business_id,
+        donor_user_id=d.business.user_id if d.business else 0,
         donor_name=d.business.business_name if d.business else "Unknown Donor",
         food_name=d.food_name,
         category=d.category,
@@ -54,7 +55,14 @@ def _to_request_response(r: DonationRequest) -> DonationRequestResponse:
         donation_id=r.donation_id,
         organization_id=r.organization_id,
         organization_name=r.organization.organization_name if r.organization else "NGO",
+        receiver_user_id=r.organization.user_id if r.organization else 0,
+        donor_user_id=r.donation.business.user_id if r.donation and r.donation.business else 0,
+        donor_name=r.donation.business.business_name if r.donation and r.donation.business else "",
         food_name=r.donation.food_name if r.donation else "",
+        category=r.donation.category if r.donation else "",
+        unit=r.donation.unit if r.donation else "",
+        pickup_location=r.donation.pickup_location if r.donation else "",
+        collection_id=r.collection.id if r.collection else None,
         requested_quantity=r.requested_quantity,
         beneficiaries_count=r.beneficiaries_count,
         preferred_pickup_time=r.preferred_pickup_time,
@@ -297,3 +305,17 @@ def confirm_collection(
     db.commit()
     db.refresh(req)
     return _to_request_response(req)
+
+
+def list_requests(db: Session, user: User) -> list[DonationRequestResponse]:
+    """Requests visible to the signed-in user: a donor sees requests on their donations,
+    a receiver sees their own organization's requests."""
+    query = db.query(DonationRequest)
+    if user.role == UserRole.DONOR and user.business:
+        query = query.join(Donation).filter(Donation.business_id == user.business.id)
+    elif user.role == UserRole.RECEIVER and user.organization:
+        query = query.filter(DonationRequest.organization_id == user.organization.id)
+    else:
+        return []
+    rows = query.order_by(DonationRequest.created_at.desc()).all()
+    return [_to_request_response(r) for r in rows]

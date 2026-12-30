@@ -21,9 +21,16 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+# Allow the frontend from this computer and from devices on the local (private) network.
+LOCAL_NETWORK_ORIGIN = (
+    r"https?://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?"
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.FRONTEND_URL, "http://127.0.0.1:5173"],
+    allow_origin_regex=LOCAL_NETWORK_ORIGIN,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

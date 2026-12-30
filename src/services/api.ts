@@ -1,16 +1,16 @@
 /**
- * FastAPI-ready API Service Layer for FoodWeb.
- * Currently backed by structured frontend demo state; swap BASE_URL and fetch calls
- * when connecting to the FastAPI backend.
+ * API service layer for FoodWeb. Talks to the FastAPI backend and keeps the login token in
+ * localStorage. Set VITE_API_URL in .env.local to point at a different backend.
  */
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const TOKEN_KEY = 'foodweb_token';
 
 export const API_ENDPOINTS = {
   auth: {
     login: `${BASE_URL}/api/auth/login`,
     register: `${BASE_URL}/api/auth/register`,
-    logout: `${BASE_URL}/api/auth/logout`,
+    me: `${BASE_URL}/api/auth/me`,
   },
   inventory: {
     list: `${BASE_URL}/api/inventory`,
@@ -23,15 +23,22 @@ export const API_ENDPOINTS = {
     demand: `${BASE_URL}/api/predictions/demand`,
     purchase: `${BASE_URL}/api/recommendations/purchase`,
     demoDemandList: `${BASE_URL}/api/predictions/demo/demand`,
+    demoDemandSummary: `${BASE_URL}/api/predictions/demo/demand/summary`,
+    demoExpiry: `${BASE_URL}/api/predictions/demo/expiry`,
     demoDemandForecast: (id: string) => `${BASE_URL}/api/predictions/demo/demand/${encodeURIComponent(id)}`,
   },
   donations: {
     list: `${BASE_URL}/api/donations`,
     create: `${BASE_URL}/api/donations`,
-    request: (id: string) => `${BASE_URL}/api/donations/${id}/request`,
-    approveRequest: (id: string) => `${BASE_URL}/api/requests/${id}/approve`,
-    rejectRequest: (id: string) => `${BASE_URL}/api/requests/${id}/reject`,
-    confirmCollection: (id: string) => `${BASE_URL}/api/collections/${id}/confirm`,
+    request: (id: number) => `${BASE_URL}/api/donations/${id}/request`,
+  },
+  requests: {
+    list: `${BASE_URL}/api/requests`,
+    approve: (id: number) => `${BASE_URL}/api/requests/${id}/approve`,
+    reject: (id: number) => `${BASE_URL}/api/requests/${id}/reject`,
+  },
+  collections: {
+    confirm: (id: number) => `${BASE_URL}/api/collections/${id}/confirm`,
   },
   analytics: {
     donor: `${BASE_URL}/api/analytics/donor`,
@@ -40,21 +47,58 @@ export const API_ENDPOINTS = {
   },
 };
 
-export async function apiRequest<T>(
-  url: string,
-  options?: RequestInit
-): Promise<T> {
-  const response = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers || {}),
-    },
-    ...options,
-  });
-  if (!response.ok) {
-    throw new Error(`API error ${response.status}: ${response.statusText}`);
+export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY);
+export const setToken = (token: string) => localStorage.setItem(TOKEN_KEY, token);
+export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
   }
-  return response.json() as Promise<T>;
+}
+
+/** Turns FastAPI error bodies (string or validation list) into one readable message. */
+function errorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((d) => (d && typeof d === 'object' && 'msg' in d ? String((d as { msg: unknown }).msg) : ''))
+        .filter(Boolean)
+        .join('; ') || fallback;
+    }
+  }
+  return fallback;
+}
+
+export async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...((options.headers as Record<string, string>) || {}),
+      },
+    });
+  } catch {
+    throw new ApiError('Could not reach the FoodWeb server. Is the backend running?', 0);
+  }
+
+  const text = await response.text();
+  const body = text ? JSON.parse(text) : null;
+  if (!response.ok) {
+    throw new ApiError(
+      errorMessage(body, `Request failed (${response.status}).`),
+      response.status
+    );
+  }
+  return body as T;
 }
 
 export function getDaysUntil(dateStr: string): number {

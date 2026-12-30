@@ -1,7 +1,6 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import {
   User,
-  UserRole,
   AccountStatus,
   InventoryItem,
   DonationListing,
@@ -14,17 +13,33 @@ import {
 import {
   DEMO_USERS,
   INITIAL_INVENTORY,
-  INITIAL_DONATIONS,
-  INITIAL_REQUESTS,
   INITIAL_NOTIFICATIONS,
   INITIAL_RECOMMENDATIONS,
   FOOD_IMAGES,
 } from '../data/mockData';
-import { computeExpiryRisk } from '../services/api';
+import {
+  API_ENDPOINTS,
+  apiRequest,
+  clearToken,
+  computeExpiryRisk,
+  getToken,
+  setToken,
+  ApiError,
+} from '../services/api';
+import {
+  BackendDonation,
+  BackendProfile,
+  BackendRequest,
+  toDonationListing,
+  toDonationRequest,
+  toIsoDateTime,
+  toUser,
+} from '../services/mappers';
 
 interface RegisterPayload {
   name: string;
   email: string;
+  password: string;
   role: 'donor' | 'receiver';
   organizationName: string;
   organizationType: string;
@@ -34,8 +49,16 @@ interface RegisterPayload {
   verificationNote?: string;
 }
 
+interface TokenResponse {
+  access_token: string;
+  role: string;
+  user_id: number;
+  full_name: string;
+}
+
 interface AppContextType {
   currentUser: User | null;
+  authLoading: boolean;
   users: User[];
   inventory: InventoryItem[];
   donations: DonationListing[];
@@ -44,19 +67,20 @@ interface AppContextType {
   recommendations: PurchaseRecommendation[];
   categories: FoodCategory[];
   toasts: ToastMessage[];
-  login: (email: string, roleHint?: UserRole) => Promise<User | null>;
-  loginAsDemoRole: (role: UserRole) => void;
+  login: (email: string, password: string) => Promise<User | null>;
   register: (payload: RegisterPayload) => Promise<User>;
   logout: () => void;
   updateProfile: (updates: Partial<User>) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
-  // Inventory
+  // Inventory (local only)
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'status' | 'predictedSurplus' | 'thumbnail'>) => void;
   updateInventoryItem: (id: string, updates: Partial<InventoryItem>) => void;
   deleteInventoryItem: (id: string) => void;
-  // Donations
-  createDonation: (listing: Omit<DonationListing, 'id' | 'createdAt' | 'status' | 'donorId' | 'donorName' | 'donorType'>) => void;
+  // Donations (saved on the server)
+  createDonation: (
+    listing: Omit<DonationListing, 'id' | 'createdAt' | 'status' | 'donorId' | 'donorName' | 'donorType'>
+  ) => Promise<void>;
   requestDonation: (
     donationId: string,
     payload: {
@@ -66,15 +90,15 @@ interface AppContextType {
       contactDetails: string;
       notes: string;
     }
-  ) => void;
-  approveRequest: (requestId: string) => void;
-  rejectRequest: (requestId: string, reason: string) => void;
+  ) => Promise<void>;
+  approveRequest: (requestId: string) => Promise<void>;
+  rejectRequest: (requestId: string, reason: string) => Promise<void>;
   confirmPickup: (requestId: string) => void;
-  confirmCompleted: (requestId: string) => void;
-  // Admin
+  confirmCompleted: (requestId: string) => Promise<void>;
+  // Admin (local only)
   updateUserStatus: (userId: string, status: AccountStatus) => void;
   addCategory: (category: FoodCategory) => void;
-  // Notifications
+  // Notifications (local only)
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
 }
@@ -92,22 +116,13 @@ const CATEGORY_IMAGE_MAP: Record<FoodCategory, string> = {
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem('foodweb_demo_user');
-    if (saved) {
-      try {
-        return JSON.parse(saved) as User;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  });
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(getToken()));
 
   const [users, setUsers] = useState<User[]>(DEMO_USERS);
   const [inventory, setInventory] = useState<InventoryItem[]>(INITIAL_INVENTORY);
-  const [donations, setDonations] = useState<DonationListing[]>(INITIAL_DONATIONS);
-  const [requests, setRequests] = useState<DonationRequest[]>(INITIAL_REQUESTS);
+  const [donations, setDonations] = useState<DonationListing[]>([]);
+  const [requests, setRequests] = useState<DonationRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [recommendations] = useState<PurchaseRecommendation[]>(INITIAL_RECOMMENDATIONS);
   const [categories, setCategories] = useState<FoodCategory[]>([
@@ -133,87 +148,113 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const pushNotification = useCallback(
-    (notif: Omit<AppNotification, 'id' | 'read' | 'timestamp'>) => {
-      setNotifications((prev) => [
-        {
-          ...notif,
-          id: `not-${Date.now()}`,
-          read: false,
-          timestamp: 'Just now',
-        },
-        ...prev,
-      ]);
+  const errorToast = useCallback(
+    (title: string, error: unknown) => {
+      const description = error instanceof Error ? error.message : 'Something went wrong.';
+      addToast({ title, description, variant: 'error' });
     },
-    []
+    [addToast]
   );
 
-  const login = async (email: string, roleHint?: UserRole): Promise<User | null> => {
-    await new Promise((r) => setTimeout(r, 450));
-    const found =
-      users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ||
-      users.find((u) => (roleHint ? u.role === roleHint : u.role === 'donor'));
+  /** Reloads donations and requests from the server for the signed-in user. */
+  const refreshData = useCallback(async () => {
+    const [serverDonations, serverRequests] = await Promise.all([
+      apiRequest<BackendDonation[]>(API_ENDPOINTS.donations.list),
+      apiRequest<BackendRequest[]>(API_ENDPOINTS.requests.list),
+    ]);
+    setDonations(serverDonations.map(toDonationListing));
+    setRequests((prev) => serverRequests.map((r) => toDonationRequest(r, prev.find((p) => p.id === String(r.id)))));
+  }, []);
 
-    if (!found) return null;
-    if (found.status === 'suspended') {
-      addToast({
-        title: 'Account Suspended',
-        description: 'This demo account is suspended. Contact platform admin.',
-        variant: 'error',
+  // Restore the session on page load if a token is saved.
+  useEffect(() => {
+    if (!getToken()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await apiRequest<BackendProfile>(API_ENDPOINTS.auth.me);
+        if (cancelled) return;
+        setCurrentUser(toUser(profile));
+        await refreshData();
+      } catch {
+        if (!cancelled) {
+          clearToken();
+          setCurrentUser(null);
+        }
+      } finally {
+        if (!cancelled) setAuthLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshData]);
+
+  const login = async (email: string, password: string): Promise<User | null> => {
+    try {
+      const token = await apiRequest<TokenResponse>(API_ENDPOINTS.auth.login, {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
       });
+      setToken(token.access_token);
+      const profile = await apiRequest<BackendProfile>(API_ENDPOINTS.auth.me);
+      const user = toUser(profile);
+      setCurrentUser(user);
+      await refreshData();
+      addToast({
+        title: `Welcome back, ${user.name}`,
+        description: `Signed in to ${user.organizationName}.`,
+        variant: 'success',
+      });
+      return user;
+    } catch (error) {
+      clearToken();
+      setCurrentUser(null);
+      if (error instanceof ApiError && error.status === 401) {
+        addToast({ title: 'Sign-in failed', description: 'Invalid email or password.', variant: 'error' });
+      } else {
+        errorToast('Sign-in failed', error);
+      }
       return null;
     }
-    setCurrentUser(found);
-    localStorage.setItem('foodweb_demo_user', JSON.stringify(found));
-    addToast({
-      title: `Welcome back, ${found.name}`,
-      description: `Signed in to ${found.organizationName} (Demo Session)`,
-      variant: 'success',
-    });
-    return found;
-  };
-
-  const loginAsDemoRole = (role: UserRole) => {
-    const found = users.find((u) => u.role === role && u.status === 'verified') || users[0];
-    setCurrentUser(found);
-    localStorage.setItem('foodweb_demo_user', JSON.stringify(found));
-    addToast({
-      title: `Demo Mode: ${found.organizationName}`,
-      description: `Signed in as ${role.toUpperCase()}`,
-      variant: 'success',
-    });
   };
 
   const register = async (payload: RegisterPayload): Promise<User> => {
-    await new Promise((r) => setTimeout(r, 500));
-    const newUser: User = {
-      id: `usr-${Date.now()}`,
-      name: payload.name,
-      email: payload.email,
-      role: payload.role,
-      organizationName: payload.organizationName,
-      organizationType: payload.organizationType,
-      phone: payload.phone,
-      address: payload.address,
-      city: payload.city,
-      status: 'verified',
-      joinedAt: '2026-12-30',
-      verificationNote: payload.verificationNote || 'Demo registration verified',
-    };
-    setUsers((prev) => [newUser, ...prev]);
-    setCurrentUser(newUser);
-    localStorage.setItem('foodweb_demo_user', JSON.stringify(newUser));
+    try {
+      await apiRequest<BackendProfile>(API_ENDPOINTS.auth.register, {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: payload.name,
+          email: payload.email,
+          phone: payload.phone || null,
+          password: payload.password,
+          role: payload.role,
+          organization_name: payload.organizationName,
+          organization_type: payload.organizationType,
+          address: payload.address,
+          city: payload.city,
+          registration_or_license_number: payload.verificationNote || null,
+        }),
+      });
+    } catch (error) {
+      errorToast('Registration failed', error);
+      throw error;
+    }
+    const user = await login(payload.email, payload.password);
+    if (!user) throw new Error('Your account was created, but signing in failed.');
     addToast({
       title: 'Registration Successful',
-      description: 'Your demo account is ready.',
+      description: 'Your account is ready.',
       variant: 'success',
     });
-    return newUser;
+    return user;
   };
 
   const logout = () => {
+    clearToken();
     setCurrentUser(null);
-    localStorage.removeItem('foodweb_demo_user');
+    setDonations([]);
+    setRequests([]);
     addToast({ title: 'Signed out', description: 'See you soon on FoodWeb.', variant: 'info' });
   };
 
@@ -222,8 +263,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updated = { ...currentUser, ...updates };
     setCurrentUser(updated);
     setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-    localStorage.setItem('foodweb_demo_user', JSON.stringify(updated));
-    addToast({ title: 'Profile Updated', description: 'Your changes have been saved.', variant: 'success' });
+    addToast({ title: 'Profile Updated', description: 'Your changes have been saved on this device.', variant: 'success' });
   };
 
   const addInventoryItem = (
@@ -273,35 +313,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addToast({ title: 'Product Removed', description: 'Inventory batch deleted.', variant: 'info' });
   };
 
-  const createDonation = (
+  const createDonation = async (
     listing: Omit<DonationListing, 'id' | 'createdAt' | 'status' | 'donorId' | 'donorName' | 'donorType'>
   ) => {
-    const newListing: DonationListing = {
-      ...listing,
-      id: `DON-${Math.floor(400 + Math.random() * 599)}`,
-      donorId: currentUser?.id || 'usr-donor-1',
-      donorName: currentUser?.organizationName || 'GreenHarvest Bistro & Market',
-      donorType: currentUser?.organizationType || 'Restaurant & Organic Market',
-      status: 'Available',
-      createdAt: new Date().toISOString(),
-      imageUrl: listing.imageUrl || CATEGORY_IMAGE_MAP[listing.category],
-    };
-    setDonations((prev) => [newListing, ...prev]);
-    pushNotification({
-      title: 'New Food Donation Available',
-      message: `${newListing.quantity} ${newListing.unit} of ${newListing.foodName} listed by ${newListing.donorName}.`,
-      type: 'donation',
-      roleTarget: 'receiver',
-      link: '/receiver/donations',
-    });
-    addToast({
-      title: 'Donation Published',
-      description: `${newListing.foodName} is now live in the Donation Marketplace.`,
-      variant: 'success',
-    });
+    try {
+      await apiRequest<BackendDonation>(API_ENDPOINTS.donations.create, {
+        method: 'POST',
+        body: JSON.stringify({
+          food_name: listing.foodName,
+          category: listing.category,
+          description: listing.description || null,
+          quantity: listing.quantity,
+          unit: listing.unit,
+          preparation_date: toIsoDateTime(listing.preparationDate),
+          use_by_deadline: toIsoDateTime(listing.useByDeadline),
+          storage_condition: listing.storageCondition,
+          food_temperature: listing.foodTemperature,
+          pickup_location: listing.pickupLocation,
+          city: listing.city,
+          collection_window: listing.availableCollectionTime,
+          safety_hygiene_verified: listing.safetyEligible,
+          safety_temp_verified: listing.safetyEligible,
+          safety_notes: listing.safetyNotes || null,
+        }),
+      });
+      await refreshData();
+      addToast({
+        title: 'Donation Published',
+        description: `${listing.foodName} is now live in the Donation Marketplace.`,
+        variant: 'success',
+      });
+    } catch (error) {
+      errorToast('Donation not published', error);
+    }
   };
 
-  const requestDonation = (
+  const requestDonation = async (
     donationId: string,
     payload: {
       requiredQuantity: number;
@@ -311,155 +358,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notes: string;
     }
   ) => {
-    const donation = donations.find((d) => d.id === donationId);
-    if (!donation) return;
-
-    const newReq: DonationRequest = {
-      id: `REQ-${Math.floor(810 + Math.random() * 180)}`,
-      donationId: donation.id,
-      foodName: donation.foodName,
-      foodImage: donation.imageUrl,
-      category: donation.category,
-      donorId: donation.donorId,
-      donorName: donation.donorName,
-      pickupLocation: donation.pickupLocation,
-      receiverId: currentUser?.id || 'usr-receiver-1',
-      receiverName: currentUser?.organizationName || 'NourishHope Community Kitchen',
-      requiredQuantity: payload.requiredQuantity,
-      unit: donation.unit,
-      beneficiariesCount: payload.beneficiariesCount,
-      collectionDateTime: payload.collectionDateTime,
-      contactDetails: payload.contactDetails,
-      notes: payload.notes,
-      status: 'Pending',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    setRequests((prev) => [newReq, ...prev]);
-    setDonations((prev) =>
-      prev.map((d) =>
-        d.id === donationId
-          ? { ...d, status: 'Requested', receiverName: newReq.receiverName }
-          : d
-      )
-    );
-    pushNotification({
-      title: 'New Donation Request Received',
-      message: `${newReq.receiverName} requested ${newReq.requiredQuantity} ${newReq.unit} of ${newReq.foodName}.`,
-      type: 'request',
-      roleTarget: 'donor',
-      link: '/donor/requests',
-    });
-    addToast({
-      title: 'Request Submitted',
-      description: `Your request (${newReq.id}) was sent to ${donation.donorName}.`,
-      variant: 'success',
-    });
+    try {
+      await apiRequest<BackendRequest>(API_ENDPOINTS.donations.request(Number(donationId)), {
+        method: 'POST',
+        body: JSON.stringify({
+          requested_quantity: payload.requiredQuantity,
+          beneficiaries_count: payload.beneficiariesCount,
+          preferred_pickup_time: payload.collectionDateTime,
+          contact_details: payload.contactDetails,
+          notes: payload.notes || null,
+        }),
+      });
+      await refreshData();
+      addToast({
+        title: 'Request Submitted',
+        description: 'The donor has been sent your request.',
+        variant: 'success',
+      });
+    } catch (error) {
+      errorToast('Request not sent', error);
+    }
   };
 
-  const approveRequest = (requestId: string) => {
-    const req = requests.find((r) => r.id === requestId);
-    if (!req) return;
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === requestId
-          ? { ...r, status: 'Approved', updatedAt: new Date().toISOString() }
-          : r
-      )
-    );
-    setDonations((prev) =>
-      prev.map((d) => (d.id === req.donationId ? { ...d, status: 'Approved' } : d))
-    );
-    pushNotification({
-      title: 'Donation Approved',
-      message: `${req.donorName} approved your request for ${req.foodName}.`,
-      type: 'approval',
-      roleTarget: 'receiver',
-      link: '/receiver/tracking',
-    });
-    addToast({ title: 'Request Approved', description: `${req.receiverName} has been notified.`, variant: 'success' });
+  const approveRequest = async (requestId: string) => {
+    try {
+      await apiRequest<BackendRequest>(API_ENDPOINTS.requests.approve(Number(requestId)), { method: 'PUT' });
+      await refreshData();
+      addToast({ title: 'Request Approved', description: 'The receiver can now arrange collection.', variant: 'success' });
+    } catch (error) {
+      errorToast('Could not approve request', error);
+    }
   };
 
-  const rejectRequest = (requestId: string, reason: string) => {
-    const req = requests.find((r) => r.id === requestId);
-    if (!req) return;
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === requestId
-          ? {
-              ...r,
-              status: 'Rejected',
-              rejectionReason: reason,
-              updatedAt: new Date().toISOString(),
-            }
-          : r
-      )
-    );
-    setDonations((prev) =>
-      prev.map((d) =>
-        d.id === req.donationId ? { ...d, status: 'Available', receiverName: undefined } : d
-      )
-    );
-    pushNotification({
-      title: 'Donation Request Rejected',
-      message: `Request for ${req.foodName} was declined: ${reason}`,
-      type: 'request',
-      roleTarget: 'receiver',
-      link: '/receiver/requests',
-    });
-    addToast({ title: 'Request Rejected', variant: 'info' });
+  const rejectRequest = async (requestId: string, reason: string) => {
+    try {
+      await apiRequest<BackendRequest>(API_ENDPOINTS.requests.reject(Number(requestId)), {
+        method: 'PUT',
+        body: JSON.stringify({ rejection_reason: reason }),
+      });
+      await refreshData();
+      addToast({ title: 'Request Rejected', variant: 'info' });
+    } catch (error) {
+      errorToast('Could not reject request', error);
+    }
   };
 
+  // The API has no separate pickup step, so this is kept in this browser only.
   const confirmPickup = (requestId: string) => {
     setRequests((prev) =>
       prev.map((r) =>
-        r.id === requestId
-          ? { ...r, pickupConfirmed: true, updatedAt: new Date().toISOString() }
-          : r
+        r.id === requestId ? { ...r, pickupConfirmed: true, updatedAt: new Date().toISOString() } : r
       )
     );
     addToast({ title: 'Pickup Scheduled & Confirmed', variant: 'success' });
   };
 
-  const confirmCompleted = (requestId: string) => {
+  const confirmCompleted = async (requestId: string) => {
     const req = requests.find((r) => r.id === requestId);
     if (!req) return;
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === requestId
-          ? {
-              ...r,
-              status: 'Completed',
-              pickupConfirmed: true,
-              collectionConfirmed: true,
-              updatedAt: new Date().toISOString(),
-            }
-          : r
-      )
-    );
-    setDonations((prev) =>
-      prev.map((d) => (d.id === req.donationId ? { ...d, status: 'Completed' } : d))
-    );
-    pushNotification({
-      title: 'Collection Confirmed',
-      message: `${req.requiredQuantity} ${req.unit} of ${req.foodName} successfully collected by ${req.receiverName}.`,
-      type: 'collection',
-      roleTarget: 'all',
-      link: '/receiver/history',
-    });
-    addToast({
-      title: 'Donation Completed!',
-      description: 'Thank you for turning food surplus into community value.',
-      variant: 'success',
-    });
+    if (!req.collectionId) {
+      addToast({
+        title: 'Collection not ready',
+        description: 'The donor must approve this request before collection can be confirmed.',
+        variant: 'error',
+      });
+      return;
+    }
+    try {
+      await apiRequest(API_ENDPOINTS.collections.confirm(Number(req.collectionId)), {
+        method: 'PUT',
+        body: JSON.stringify({ collected_quantity: req.requiredQuantity }),
+      });
+      await refreshData();
+      addToast({
+        title: 'Donation Completed!',
+        description: 'Thank you for turning food surplus into community value.',
+        variant: 'success',
+      });
+    } catch (error) {
+      errorToast('Could not confirm collection', error);
+    }
   };
 
   const updateUserStatus = (userId: string, status: AccountStatus) => {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status } : u)));
     addToast({
       title: 'Account Status Updated',
-      description: `User status set to ${status}.`,
+      description: `User status set to ${status}. (Admin changes are local until the admin API is wired.)`,
       variant: 'success',
     });
   };
@@ -484,6 +469,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         currentUser,
+        authLoading,
         users,
         inventory,
         donations,
@@ -493,7 +479,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         categories,
         toasts,
         login,
-        loginAsDemoRole,
         register,
         logout,
         updateProfile,

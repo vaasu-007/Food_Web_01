@@ -28,6 +28,7 @@ from app.services.donation_service import (
     approve_request,
     reject_request,
     confirm_collection,
+    list_requests,
 )
 
 router = APIRouter(tags=["Donations & Collections"])
@@ -74,6 +75,15 @@ def submit_donation_request(
     db: Session = Depends(get_db),
 ):
     return request_donation(db, org, donation_id, payload)
+
+
+@router.get("/api/requests", response_model=list[DonationRequestResponse])
+def get_requests(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Donor: requests on their donations. Receiver: their organization's requests."""
+    return list_requests(db, current_user)
 
 
 @router.put("/api/requests/{request_id}/approve", response_model=DonationRequestResponse)

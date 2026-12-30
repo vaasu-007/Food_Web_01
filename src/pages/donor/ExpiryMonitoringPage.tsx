@@ -8,6 +8,7 @@ import { StatusBadge } from '../../components/common/StatusBadge';
 import { FoodImage } from '../../components/common/FoodImage';
 import { FilterDropdown } from '../../components/common/FilterDropdown';
 import { RiskLevel } from '../../types';
+import { ExpiryModelPanel } from '../../components/ai/ExpiryModelPanel';
 
 export const ExpiryMonitoringPage: React.FC = () => {
   const { inventory } = useApp();
@@ -38,6 +39,7 @@ export const ExpiryMonitoringPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <ExpiryModelPanel />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-forest-950">

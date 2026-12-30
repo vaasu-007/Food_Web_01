@@ -213,3 +213,19 @@ def test_demand_forecast_short_history_falls_back_to_mock(client):
     )
     assert res.status_code == 200
     assert res.json()["is_mock_prediction"] is True
+
+
+def test_demo_demand_summary_and_expiry_predictions(client):
+    summary = client.get("/api/predictions/demo/demand/summary")
+    assert summary.status_code == 200
+    body = summary.json()
+    assert len(body["daily"]) == 7
+    assert body["series_count"] == 5
+
+    expiry = client.get("/api/predictions/demo/expiry")
+    assert expiry.status_code == 200
+    data = expiry.json()
+    assert data["available"] is True
+    assert len(data["items"]) == 15
+    assert all(item["predicted_risk"] for item in data["items"])
+    assert all(0.0 <= item["confidence"] <= 1.0 for item in data["items"])

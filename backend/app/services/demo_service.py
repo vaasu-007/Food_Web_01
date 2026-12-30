@@ -76,3 +76,35 @@ def demo_forecast(series_id: str) -> dict:
         "wape_7day": wape,
         "daily": daily,
     }
+
+
+def demo_summary() -> dict:
+    """Daily totals across all sample series: actual sales vs model forecast."""
+    series_list = _load_demo()["series"]
+    totals_pred = [0.0] * 7
+    totals_actual = [0.0] * 7
+    start = None
+    for series in series_list:
+        forecast = demo_forecast(series["id"])
+        start = forecast["start_date"]
+        for k, item in enumerate(forecast["daily"]):
+            totals_pred[k] += item["predicted"]
+            totals_actual[k] += item["actual"]
+    if start is None:
+        return {"start_date": None, "daily": []}
+    base = date.fromisoformat(start)
+    daily = []
+    for k in range(7):
+        day = date.fromordinal(base.toordinal() + k)
+        daily.append({
+            "day": f"{DAY_NAMES[day.weekday()][:3]} {day.isoformat()[5:]}",
+            "date": day.isoformat(),
+            "historical": round(totals_actual[k], 2),
+            "predicted": round(totals_pred[k], 2),
+        })
+    return {
+        "model_version": MODEL_VERSION,
+        "series_count": len(series_list),
+        "disclaimer": "Demo: sum of the five sample products. 'Historical' is actual sales in the sample period.",
+        "daily": daily,
+    }
