@@ -21,3 +21,8 @@ backend/.env
 # OS & Editor
 .DS_Store
 Thumbs.db
+
+# Large files kept locally only (GitHub limit is 100 MB per file)
+data/processed/demand_processed.csv
+FoodWeb_Dataset.zip
+outputs/demand_predictions.csv

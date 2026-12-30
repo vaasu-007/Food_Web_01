@@ -22,6 +22,8 @@ export const API_ENDPOINTS = {
     expiry: `${BASE_URL}/api/predictions/expiry`,
     demand: `${BASE_URL}/api/predictions/demand`,
     purchase: `${BASE_URL}/api/recommendations/purchase`,
+    demoDemandList: `${BASE_URL}/api/predictions/demo/demand`,
+    demoDemandForecast: (id: string) => `${BASE_URL}/api/predictions/demo/demand/${encodeURIComponent(id)}`,
   },
   donations: {
     list: `${BASE_URL}/api/donations`,

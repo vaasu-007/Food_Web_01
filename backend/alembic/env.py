@@ -7,7 +7,8 @@ from app.database import Base
 import app.models  # noqa: F401 - register all SQLAlchemy models
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Alembic's config parser treats % as special, so escape it (URL-encoded passwords contain %).
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

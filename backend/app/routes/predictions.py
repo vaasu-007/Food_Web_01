@@ -8,8 +8,21 @@ from app.schemas.prediction import (
 )
 from app.security.dependencies import require_roles
 from app.services.prediction_service import predict_expiry_risk, predict_7day_demand
+from app.services.demo_service import list_demo_series, demo_forecast
 
 router = APIRouter(prefix="/api/predictions", tags=["AI Predictions"])
+
+
+@router.get("/demo/demand")
+def demo_demand_series():
+    """Sample series for the demo page. Public: uses bundled sample data only."""
+    return list_demo_series()
+
+
+@router.get("/demo/demand/{series_id}")
+def demo_demand_forecast(series_id: str):
+    """Forecast from the trained model for one sample series, compared with the actual sales."""
+    return demo_forecast(series_id)
 
 
 @router.post("/expiry", response_model=ExpiryPredictionResponse)

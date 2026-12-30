@@ -171,3 +171,45 @@ def test_predictions_mock_flags(client):
     )
     assert exp_res.status_code == 200
     assert exp_res.json()["is_mock_prediction"] is True
+
+
+def test_demand_forecast_uses_trained_model_when_history_given(client):
+    donor_token = _register_and_login(client, "demand@example.com", "donor", "Demand Bistro")
+    start = date.today()
+    history = [20.0 + (i % 7) for i in range(40)]  # 40 days of sales, oldest first
+
+    res = client.post(
+        "/api/predictions/demand",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={
+            "product_id": 1,
+            "start_date": str(start),
+            "historical_sales": history,
+            "available_inventory": 100,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["model_status"] == "ml_model_loaded"
+    assert body["is_mock_prediction"] is False
+    assert len(body["daily_forecast"]) == 7
+    assert all(item["predicted_demand"] >= 0 for item in body["daily_forecast"])
+    assert body["total_7day_forecasted_demand"] == round(
+        sum(item["predicted_demand"] for item in body["daily_forecast"]), 2
+    )
+
+
+def test_demand_forecast_short_history_falls_back_to_mock(client):
+    donor_token = _register_and_login(client, "short@example.com", "donor", "Short Bistro")
+    res = client.post(
+        "/api/predictions/demand",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={
+            "product_id": 2,
+            "start_date": str(date.today()),
+            "historical_sales": [5.0, 6.0, 7.0],
+            "available_inventory": 10,
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["is_mock_prediction"] is True

@@ -1,9 +1,12 @@
 import os
 from datetime import date, timedelta
+from typing import Optional
+
 import joblib
 from fastapi import HTTPException, status
 
 from app.config import settings
+from app.services.demand_model import MIN_HISTORY, MODEL_VERSION, forecast_daily
 from app.schemas.prediction import (
     ExpiryPredictionRequest,
     ExpiryPredictionResponse,
@@ -67,13 +70,46 @@ def predict_expiry_risk(payload: ExpiryPredictionRequest) -> ExpiryPredictionRes
     )
 
 
-def predict_7day_demand(payload: DemandPredictionRequest) -> DemandPredictionResponse:
-    model = _load_model_if_exists(settings.DEMAND_MODEL_PATH)
+def _real_demand_forecast(payload: DemandPredictionRequest) -> Optional[list[float]]:
+    """Forecast from the trained history-only model.
 
-    if model is not None:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Trained demand model file detected; feature mapping must match model schema.",
+    Returns None if the model file is missing or there are fewer than MIN_HISTORY days of
+    history (historical_sales must be oldest first and end the day before start_date).
+    """
+    if len(payload.historical_sales) < MIN_HISTORY:
+        return None
+    return forecast_daily(payload.historical_sales, payload.start_date)
+
+
+def predict_7day_demand(payload: DemandPredictionRequest) -> DemandPredictionResponse:
+    daily_values = _real_demand_forecast(payload)
+
+    if daily_values is not None:
+        daily = [
+            DailyForecastItem(
+                forecast_date=payload.start_date + timedelta(days=offset),
+                day_of_week=DAY_NAMES[(payload.start_date + timedelta(days=offset)).weekday()],
+                predicted_demand=value,
+            )
+            for offset, value in enumerate(daily_values)
+        ]
+        total_demand = round(sum(daily_values), 2)
+        shortage_qty = round(max(0.0, total_demand - payload.available_inventory), 2)
+        return DemandPredictionResponse(
+            model_status="ml_model_loaded",
+            is_mock_prediction=False,
+            disclaimer=(
+                f"Forecast from a trained model ({MODEL_VERSION}) using only this product's sales "
+                "history. On held-out data its one-day error is about 15% of sales (WAPE 0.15) and "
+                "its 7-day error about 17%. Forecasts beyond the first days are less reliable. "
+                "Use as a planning aid, not a guarantee."
+            ),
+            product_id=payload.product_id,
+            total_7day_forecasted_demand=total_demand,
+            available_inventory=payload.available_inventory,
+            shortage_warning=shortage_qty > 0,
+            shortage_quantity=shortage_qty,
+            daily_forecast=daily,
         )
 
     if not settings.ALLOW_DEV_MOCK_PREDICTIONS:

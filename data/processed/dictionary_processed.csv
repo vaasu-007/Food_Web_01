@@ -1,0 +1,9 @@
+file,column,role,meaning
+01_demand_forecasting_training.csv,target_next_day_sales,Target,Units sold on target_date for same store and family
+01_demand_forecasting_training.csv,sales_lag_1/7/14/28,Feature,Historical sales lags; lag_1 means prior day
+01_demand_forecasting_training.csv,sales_roll_mean_7/28,Feature,Rolling average using dates before current date only
+02_expiry_risk_features_with_proxy_labels.csv,days_from_last_order_to_expiry,Feature,Expiration date minus last order date; not live days-to-expiry
+02_expiry_risk_features_with_proxy_labels.csv,expiry_risk_proxy_label,Weak label,Rule-based proxy; not observed expiry outcome
+03_purchase_recommendation_features.csv,suggested_order_qty_rule,Baseline output,"max(0, reorder_level - stock_quantity), active items only"
+04_waste_reduction_features_with_proxy_labels.csv,stock_surplus_proxy_qty,Proxy feature,"max(stock_quantity - sales_volume, 0); sales period unspecified"
+04_waste_reduction_features_with_proxy_labels.csv,waste_risk_proxy_label,Weak label,Rule-based proxy; not observed waste outcome

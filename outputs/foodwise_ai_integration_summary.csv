@@ -1,0 +1,5 @@
+Module,Method,Model,Records,Status
+Expiry Risk Prediction,Machine Learning,Random Forest / Best saved pipeline,990,Predictions Generated
+Demand Forecasting,Machine Learning,Ridge Regression,235872,Predictions Generated
+Purchase Recommendations,Rule-Based Analysis,Reorder Rules,990,Recommendations Generated
+Waste Reduction,Data Analysis,Surplus and Waste-Risk Rules,990,Analysis Completed

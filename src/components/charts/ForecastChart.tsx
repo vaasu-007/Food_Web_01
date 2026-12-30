@@ -19,9 +19,16 @@ interface ForecastPoint {
 interface ForecastChartProps {
   data: ForecastPoint[];
   height?: number;
+  historicalLabel?: string;
+  predictedLabel?: string;
 }
 
-export const ForecastChart: React.FC<ForecastChartProps> = ({ data, height = 280 }) => {
+export const ForecastChart: React.FC<ForecastChartProps> = ({
+  data,
+  height = 280,
+  historicalLabel = 'Historical Demand',
+  predictedLabel = 'Predicted Demand (Demo)',
+}) => {
   return (
     <div style={{ width: '100%', height }}>
       <ResponsiveContainer width="100%" height="100%">
@@ -51,7 +58,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({ data, height = 280
           <Area
             type="monotone"
             dataKey="historical"
-            name="Historical Demand"
+            name={historicalLabel}
             stroke="#166534"
             strokeWidth={2.5}
             fill="url(#histGrad)"
@@ -59,7 +66,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({ data, height = 280
           <Area
             type="monotone"
             dataKey="predicted"
-            name="Predicted Demand (Demo)"
+            name={predictedLabel}
             stroke="#22C55E"
             strokeWidth={2.5}
             strokeDasharray="5 5"
