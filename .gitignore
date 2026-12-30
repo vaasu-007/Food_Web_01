@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+backend/venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build & Cache
+dist/
+*.tsbuildinfo
+.pytest_cache/
+.vite/
+
+# Environment & Secrets
+.env
+backend/.env
+*.db
+*.sqlite3
+
+# OS & Editor
+.DS_Store
+Thumbs.db
